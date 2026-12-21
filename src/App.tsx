@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { EcosystemApp } from '../shared/types'
 import { EnvBanner } from './components/env/EnvBanner'
-import { StatusBar, type Theme } from './components/layout/StatusBar'
+import { IconSprite } from './components/Icon'
 import { Splitter } from './components/layout/Splitter'
+import { StatusBar, type Theme } from './components/layout/StatusBar'
 import { LogViewer, type LogPanelTab } from './components/logs/LogViewer'
 import { ProcessTable } from './components/processes/ProcessTable'
 import { TabBar } from './components/tabs/TabBar'
+import { ToastStack, type ToastItem } from './components/ToastStack'
+import { Vivi } from './components/Vivi'
 import { useEnv } from './hooks/useEnv'
 import { usePm2Processes } from './hooks/usePm2Processes'
 import { useSessionTabs } from './hooks/useSessionTabs'
 
 const NO_APPS: EcosystemApp[] = []
+
+function loadInitialTheme(): Theme {
+  const saved = localStorage.getItem('pm2-theme')
+  if (saved === 'carbon' || saved === 'field' || saved === 'auto') return saved
+  // Migrate legacy v2.1 theme names
+  if (saved === 'dark') return 'carbon'
+  if (saved === 'light') return 'field'
+  return 'auto'
+}
 
 export default function App() {
   const { env, progress, checkAndInstall, refresh: refreshEnv } = useEnv()
@@ -31,10 +43,36 @@ export default function App() {
   const envReady = env.status === 'ready'
   const pm2 = usePm2Processes(envReady || env.status === 'missing')
 
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('pm2-theme')
-    return saved === 'light' || saved === 'cyber' ? saved : 'dark'
-  })
+  const [theme, setTheme] = useState<Theme>(loadInitialTheme)
+  const [toasts, setToasts] = useState<ToastItem[]>([])
+  const toastTimers = useRef<Map<string, number>>(new Map())
+
+  const notify = useCallback((message: string, tone: ToastItem['tone'] = 'info') => {
+    const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }])
+    const timer = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id))
+      toastTimers.current.delete(id)
+    }, 3600)
+    toastTimers.current.set(id, timer)
+  }, [])
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimers.current.get(id)
+    if (timer != null) {
+      window.clearTimeout(timer)
+      toastTimers.current.delete(id)
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  useEffect(() => {
+    const timers = toastTimers.current
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t))
+      timers.clear()
+    }
+  }, [])
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -42,10 +80,9 @@ export default function App() {
   }, [theme])
 
   const [selectedApp, setSelectedApp] = useState<string | null>(null)
-  const [logHeight, setLogHeight] = useState(216)
+  const [logHeight, setLogHeight] = useState(224)
   const [logTab, setLogTab] = useState<LogPanelTab>('config')
 
-  // Keep selection in sync with active tab apps
   const apps = activeTab?.apps ?? NO_APPS
   const appNames = useMemo(() => apps.map((a) => a.name), [apps])
   const activeFilePath = activeTab?.filePath
@@ -54,7 +91,6 @@ export default function App() {
       ? selectedApp
       : apps[0]?.name ?? null
 
-  // Reset log panel to config-wide when switching ecosystem tabs
   useEffect(() => {
     setLogTab('config')
   }, [activeTabId])
@@ -68,7 +104,6 @@ export default function App() {
         setGlobalError('Please drop a .js ecosystem config file')
         return
       }
-      // Electron File has path
       const path = (js as File & { path?: string }).path
       if (path) {
         void openConfigPath(path)
@@ -79,7 +114,6 @@ export default function App() {
     [openConfigPath, setGlobalError]
   )
 
-  // Stable handlers so memoized rows / panels are not re-rendered by every poll
   const {
     startConfig,
     stopAll,
@@ -95,45 +129,76 @@ export default function App() {
     setLogTab('process')
   }, [])
   const handleStartAll = useCallback(() => {
-    if (activeFilePath) void startConfig(activeFilePath)
-  }, [activeFilePath, startConfig])
-  const handleStopAll = useCallback(() => void stopAll(appNames), [appNames, stopAll])
-  const handleRestartAll = useCallback(
-    () => void restartAll(appNames, activeFilePath),
-    [appNames, activeFilePath, restartAll]
-  )
+    if (activeFilePath) {
+      void startConfig(activeFilePath)
+      notify('Starting all processes', 'info')
+    }
+  }, [activeFilePath, startConfig, notify])
+  const handleStopAll = useCallback(() => {
+    void stopAll(appNames)
+    notify('Stopping all processes', 'info')
+  }, [appNames, stopAll, notify])
+  const handleRestartAll = useCallback(() => {
+    void restartAll(appNames, activeFilePath)
+    notify('Restarting all processes', 'info')
+  }, [appNames, activeFilePath, restartAll, notify])
   const handleStart = useCallback(
-    (name: string) => void startApp(name, activeFilePath),
-    [activeFilePath, startApp]
+    (name: string) => {
+      void startApp(name, activeFilePath)
+      notify(`Starting ${name}`, 'info')
+    },
+    [activeFilePath, startApp, notify]
   )
-  const handleStop = useCallback((name: string) => void stopApp(name), [stopApp])
+  const handleStop = useCallback(
+    (name: string) => {
+      void stopApp(name)
+      notify(`Stopping ${name}`, 'info')
+    },
+    [stopApp, notify]
+  )
   const handleRestart = useCallback(
-    (name: string) => void restartApp(name, activeFilePath),
-    [activeFilePath, restartApp]
+    (name: string) => {
+      void restartApp(name, activeFilePath)
+      notify(`Restarting ${name}`, 'info')
+    },
+    [activeFilePath, restartApp, notify]
   )
-  const handleDelete = useCallback((name: string) => void deleteApp(name), [deleteApp])
+  const handleDelete = useCallback(
+    (name: string) => {
+      void deleteApp(name)
+      notify(`Deleted ${name}`, 'ok')
+    },
+    [deleteApp, notify]
+  )
   const handleOpenConfig = useCallback(() => void openConfigDialog(), [openConfigDialog])
-  const handleReloadConfig = useCallback(() => void reloadActiveTab(), [reloadActiveTab])
+  const handleReloadConfig = useCallback(() => {
+    void reloadActiveTab()
+    notify('Reloaded config from disk', 'ok')
+  }, [reloadActiveTab, notify])
   const handleInstall = useCallback(() => void checkAndInstall(), [checkAndInstall])
   const handleRetryEnv = useCallback(() => void refreshEnv(), [refreshEnv])
 
   if (!ready) {
     return (
-      <div className="font-serif flex h-full items-center justify-center gap-3 text-[14px] text-muted">
-        Loading the last session <span className="spin" />
+      <div className="app-shell items-center justify-center gap-3">
+        <IconSprite />
+        <Vivi state="think" size={72} transparent />
+        <p className="text-[14px] text-muted">Restoring last session</p>
       </div>
     )
   }
 
   return (
     <div
-      className="flex h-full flex-col gap-2 bg-bg px-4 pb-4"
+      className="app-shell"
       onDragOver={(e) => {
         e.preventDefault()
         e.dataTransfer.dropEffect = 'copy'
       }}
       onDrop={handleDrop}
     >
+      <IconSprite />
+
       <StatusBar env={env} progress={progress} theme={theme} onThemeChange={setTheme} />
       <EnvBanner
         env={env}
@@ -153,9 +218,18 @@ export default function App() {
       )}
 
       {(globalError || activeTab?.error) && (
-        <div className="flex shrink-0 items-center justify-between gap-4 rounded-md bg-ochre-wash px-4 py-1">
-          <span className="font-serif text-[14px] text-ochre">{globalError ?? activeTab?.error}</span>
-          <button type="button" className="btn-text shrink-0" onClick={() => setGlobalError(null)}>
+        <div className="app-strip" role="alert">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="status-dot dot-danger shrink-0" aria-hidden="true" />
+            <span className="truncate text-[13px] text-danger">
+              {globalError ?? activeTab?.error}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm shrink-0"
+            onClick={() => setGlobalError(null)}
+          >
             Dismiss
           </button>
         </div>
@@ -188,8 +262,11 @@ export default function App() {
           selectedApp={effectiveSelected}
           activeTab={logTab}
           onTabChange={setLogTab}
+          onNotify={notify}
         />
       </Splitter>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

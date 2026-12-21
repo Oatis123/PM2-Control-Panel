@@ -2,13 +2,14 @@ import { memo } from 'react'
 
 interface MiniSparklineProps {
   values: number[]
+  hot?: boolean
 }
 
-const WIDTH = 32
+const WIDTH = 30
 const HEIGHT = 14
 const SAMPLES = 12
 
-export const MiniSparkline = memo(function MiniSparkline({ values }: MiniSparklineProps) {
+export const MiniSparkline = memo(function MiniSparkline({ values, hot = false }: MiniSparklineProps) {
   const tail = values.slice(-SAMPLES)
   const step = (WIDTH - 2) / (SAMPLES - 1)
   const yFor = (value: number) =>
@@ -20,22 +21,22 @@ export const MiniSparkline = memo(function MiniSparkline({ values }: MiniSparkli
 
   return (
     <svg
-      className="hidden shrink-0 text-moss xl:block"
+      className={`hidden shrink-0 xl:block ${hot ? 'text-danger' : 'text-glacier'}`}
       width={WIDTH}
       height={HEIGHT}
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       aria-hidden="true"
     >
       {tail.length === 1 && (
-        <circle cx={WIDTH - 1} cy={yFor(tail[0])} r="1" fill="currentColor" />
+        <circle cx={WIDTH - 1} cy={yFor(tail[0])} r="1.25" fill="currentColor" />
       )}
       <polyline
         points={points.join(' ')}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.25"
-        strokeLinejoin="round"
-        strokeLinecap="round"
+        strokeWidth="1.4"
+        strokeLinejoin="miter"
+        strokeLinecap="square"
       />
     </svg>
   )

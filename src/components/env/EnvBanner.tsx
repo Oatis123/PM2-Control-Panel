@@ -17,30 +17,45 @@ export function EnvBanner({ env, progress, onInstall, onRetry }: EnvBannerProps)
   const missingList = env.missing?.length ? env.missing.join(', ') : null
 
   return (
-    <div className="flex shrink-0 items-center justify-between gap-4 rounded-md bg-ochre-wash px-4 py-3">
-      <div className="min-w-0">
-        <p className={`font-serif text-[14px] leading-snug ${isError ? 'text-ochre' : ''}`}>
-          {installing
-            ? 'Installing the missing components.'
-            : isError
-              ? 'The environment setup failed.'
-              : 'Node.js, npm or PM2 is not fully available.'}
-          {installing && <span className="spin ml-2" />}
-        </p>
-        <p className="meta mt-0.5 truncate">
-          {progress ??
-            env.message ??
-            (missingList ? `missing: ${missingList}` : 'some features may be unavailable')}
-        </p>
+    <div className="app-strip enter" role="status" aria-live="polite">
+      <div className="flex min-w-0 items-center gap-3">
+        {installing ? (
+          <span className="spinner shrink-0" aria-hidden="true" />
+        ) : (
+          <span
+            className={`status-dot shrink-0 ${isError ? 'dot-danger' : 'dot-ochre'}`}
+            aria-hidden="true"
+          />
+        )}
+        <div className="min-w-0">
+          <p className={`text-[14px] font-medium leading-snug ${isError ? 'text-danger' : 'text-text'}`}>
+            {installing
+              ? 'Installing missing components'
+              : isError
+                ? 'Environment setup failed'
+                : 'Node.js, npm or PM2 is not fully available'}
+          </p>
+          <p className="caption mt-0.5 truncate text-muted">
+            {progress ??
+              env.message ??
+              (missingList ? `Missing: ${missingList}` : 'Some features may be unavailable')}
+          </p>
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+
+      <div className="flex shrink-0 items-center gap-2">
         {onRetry && (
-          <button type="button" className="btn btn-ghost" onClick={onRetry} disabled={installing}>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={onRetry}
+            disabled={installing}
+          >
             Recheck
           </button>
         )}
         {!installing && (env.status === 'missing' || env.status === 'error') && (
-          <button type="button" className="btn" onClick={onInstall}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={onInstall}>
             {isError ? 'Retry install' : 'Check and install'}
           </button>
         )}

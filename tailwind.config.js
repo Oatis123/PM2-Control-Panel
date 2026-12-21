@@ -1,33 +1,43 @@
 /** @type {import('tailwindcss').Config} */
-// oatis-style tokens live in src/styles/globals.css as CSS variables
+// oatis-style v4.0 tokens live in src/styles/oatis-base.css.
+// Preflight is disabled so oatis-base.css owns all base element & control styles.
 module.exports = {
   content: ['./src/**/*.{js,ts,jsx,tsx,html}'],
+  corePlugins: {
+    preflight: false
+  },
   theme: {
     extend: {
       colors: {
         bg: 'var(--bg)',
         surface: 'var(--surface)',
         raised: 'var(--raised)',
-        'moss-wash': 'var(--moss-wash)',
-        'ochre-wash': 'var(--ochre-wash)',
+        key: 'var(--key)',
+        oled: 'var(--oled)',
         line: 'var(--line)',
-        dim: 'var(--dim)',
-        muted: 'var(--muted)',
+        'control-line': 'var(--control-line)',
         text: 'var(--text)',
-        prose: 'var(--prose)',
-        moss: 'var(--moss)',
+        muted: 'var(--muted)',
+        dim: 'var(--dim)',
+        glacier: 'var(--glacier)',
+        coral: 'var(--coral)',
+        'coral-fill': 'var(--coral-fill)',
+        danger: 'var(--danger)',
+        'danger-fill': 'var(--danger-fill)',
+        ok: 'var(--ok)',
         ochre: 'var(--ochre)',
-        'on-accent': 'var(--on-accent)'
+        'on-accent': 'var(--on-accent)',
+        'on-danger': 'var(--on-danger)'
       },
       fontFamily: {
-        serif: 'var(--font-prose)',
-        code: 'var(--font-code)'
+        sans: ['Golos Text', 'system-ui', 'sans-serif'],
+        mono: ['JetBrains Mono', 'ui-monospace', 'monospace'],
+        px: ['Silkscreen', 'Pixelify Sans', 'monospace']
       },
       borderRadius: {
         sm: 'var(--r-sm)',
         md: 'var(--r-md)',
-        lg: 'var(--r-lg)',
-        full: 'var(--r-pill)'
+        lg: 'var(--r-lg)'
       }
     }
   },

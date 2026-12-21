@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LogLine, LogStreamType } from '../../../shared/types'
-import { Icon } from '../Icon'
+import { Icon, PixelIcon } from '../Icon'
 
 /** Lines kept in memory (search runs over all of them) */
 const MAX_LINES = 3000
@@ -21,6 +21,7 @@ interface LogViewerProps {
   /** Controlled tab — parent can switch when user picks a process */
   activeTab: LogPanelTab
   onTabChange: (tab: LogPanelTab) => void
+  onNotify?: (message: string, tone: 'ok' | 'danger' | 'warn' | 'info') => void
 }
 
 function LogViewerImpl({
@@ -28,7 +29,8 @@ function LogViewerImpl({
   appNames,
   selectedApp,
   activeTab,
-  onTabChange
+  onTabChange,
+  onNotify
 }: LogViewerProps) {
   const [lines, setLines] = useState<LogLine[]>([])
   const [filter, setFilter] = useState<LogStreamType>('all')
@@ -37,6 +39,13 @@ function LogViewerImpl({
   const [streamError, setStreamError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const sourceToggleRef = useRef<HTMLDivElement>(null)
+  const streamToggleRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (sourceToggleRef.current) window.OatisMotion?.segmented(sourceToggleRef.current)
+    if (streamToggleRef.current) window.OatisMotion?.segmented(streamToggleRef.current)
+  }, [])
 
   const hasConfig = Boolean(configName && appNames.length > 0)
   const streamKey =
@@ -51,10 +60,7 @@ function LogViewerImpl({
     setStreamError(null)
     setConnected(false)
 
-    const canStream =
-      activeTab === 'config'
-        ? hasConfig
-        : Boolean(selectedApp)
+    const canStream = activeTab === 'config' ? hasConfig : Boolean(selectedApp)
 
     if (!canStream) {
       void window.api.pm2.unsubscribeLogs()
@@ -146,163 +152,164 @@ function LogViewerImpl({
   const flush = async (): Promise<void> => {
     if (activeTab === 'process' && selectedApp) {
       const result = await window.api.pm2.flush(selectedApp)
+      const msg = result.ok
+        ? `Flushed logs for ${selectedApp}`
+        : `Flush failed: ${result.error ?? 'unknown error'}`
       setLines((prev) => [
         ...prev,
         {
           id: `flush-${Date.now()}`,
           appName: selectedApp,
           type: 'system',
-          text: result.ok
-            ? `Flushed PM2 logs for ${selectedApp}`
-            : `Flush failed: ${result.error ?? 'unknown error'}`,
+          text: msg,
           timestamp: Date.now()
         }
       ])
+      onNotify?.(msg, result.ok ? 'ok' : 'danger')
       return
     }
 
-    // Config: flush each app (best-effort)
     if (appNames.length === 0) return
     let okCount = 0
     for (const name of appNames) {
       const result = await window.api.pm2.flush(name)
       if (result.ok) okCount += 1
     }
+    const msg = `Flushed logs for ${okCount}/${appNames.length} processes`
     setLines((prev) => [
       ...prev,
       {
         id: `flush-${Date.now()}`,
         appName: 'config',
         type: 'system',
-        text: `Flushed logs for ${okCount}/${appNames.length} processes`,
+        text: msg,
         timestamp: Date.now()
       }
     ])
+    onNotify?.(msg, okCount === appNames.length ? 'ok' : 'warn')
   }
 
   const emptyHint = !hasConfig
-    ? 'Open a config to see its logs.'
+    ? 'Open a config to stream logs'
     : activeTab === 'process' && !selectedApp
-      ? 'Select a process to see its logs.'
-      : streamError ?? 'Waiting for the first log line.'
+      ? 'Select a process to stream its logs'
+      : streamError ?? 'Waiting for log output'
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Log source tabs */}
-      <div className="flex min-h-12 shrink-0 items-center justify-between gap-4 px-4 pt-2">
-        <div
-          role="group"
-          aria-label="Log source"
-          className="segmented"
-          style={{ '--segments': 2, '--selected': activeTab === 'config' ? 0 : 1 } as CSSProperties}
-        >
-          <button
-            type="button"
-            className="tab min-w-0"
-            aria-pressed={activeTab === 'config'}
-            onClick={() => onTabChange('config')}
-            title={configName ? `Merged logs for ${configName}` : 'Merged logs for this config'}
-          >
-            <Icon name="note" />
-            Config
-          </button>
-          <button
-            type="button"
-            className="tab min-w-0"
-            aria-pressed={activeTab === 'process'}
-            onClick={() => onTabChange('process')}
-            title={selectedApp ? `Logs for ${selectedApp}` : 'Process logs'}
-            disabled={!selectedApp && !hasConfig}
-          >
-            <Icon name="terminal" />
-            <span className="max-w-[160px] truncate">{selectedApp ?? 'Process'}</span>
-          </button>
-        </div>
-
-        <span
-          className={`inline-flex items-center gap-2 text-[13px] ${
-            connected || streamError ? 'text-ochre' : 'text-muted'
-          }`}
-          title={connected ? 'Stream connected' : streamError ?? 'Idle'}
-        >
-          {connected && <span className="status-dot" aria-hidden="true" />}
-          {streamError && <Icon name="warn" />}
-          {connected ? 'Live' : streamError ? 'Failed' : 'Idle'}
-        </span>
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex shrink-0 items-center gap-3 px-4 py-2">
-        <div
-          role="group"
-          aria-label="Log stream"
-          className="segmented"
-          style={{ '--segments': 3, '--selected': filter === 'all' ? 0 : filter === 'out' ? 1 : 2 } as CSSProperties}
-        >
-          {(['all', 'out', 'err'] as LogStreamType[]).map((type) => (
+    <div className="flex h-full min-h-0 flex-col bg-surface">
+      {/* Unified hairline log toolbar with real oatis-style .toggle clip-path glide */}
+      <div className="pane-toolbar">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div ref={sourceToggleRef} role="group" aria-label="Log source" className="toggle shrink-0">
             <button
-              key={type}
               type="button"
-              className="tab"
-              aria-pressed={filter === type}
-              onClick={() => setFilter(type)}
+              className="gap-1.5"
+              aria-pressed={activeTab === 'config'}
+              onClick={() => onTabChange('config')}
+              title={configName ? `Merged logs for ${configName}` : 'Merged logs for this config'}
             >
-              {type === 'out' ? 'stdout' : type === 'err' ? 'stderr' : 'All'}
+              <Icon name="note" size={14} />
+              Config
             </button>
-          ))}
+            <button
+              type="button"
+              className="gap-1.5"
+              aria-pressed={activeTab === 'process'}
+              onClick={() => onTabChange('process')}
+              title={selectedApp ? `Logs for ${selectedApp}` : 'Process logs'}
+              disabled={!selectedApp && !hasConfig}
+            >
+              <Icon name="terminal" size={14} />
+              <span className="max-w-[140px] truncate">{selectedApp ?? 'Process'}</span>
+            </button>
+          </div>
+
+          <div ref={streamToggleRef} role="group" aria-label="Log stream" className="toggle shrink-0">
+            {(['all', 'out', 'err'] as LogStreamType[]).map((type) => (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={filter === type}
+                onClick={() => setFilter(type)}
+              >
+                {type === 'out' ? 'stdout' : type === 'err' ? 'stderr' : 'All'}
+              </button>
+            ))}
+          </div>
+
+          <div className="toolbar-search">
+            <Icon name="search" size={14} className="toolbar-search-icon" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Filter logs"
+              placeholder={activeTab === 'config' ? 'Filter by text or app' : 'Filter logs'}
+              className="field"
+            />
+          </div>
         </div>
 
-        <div className="relative max-w-xs flex-1">
-          <Icon
-            name="search"
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Filter logs"
-            placeholder={activeTab === 'config' ? 'Filter by text or app' : 'Filter logs'}
-            className="field pl-9"
-          />
-        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <span
+            className={`inline-flex items-center gap-2 text-[12px] font-medium ${
+              connected ? 'text-text' : streamError ? 'text-danger' : 'text-muted'
+            }`}
+            title={connected ? 'Stream connected' : streamError ?? 'Idle'}
+          >
+            <span
+              className={`status-dot ${
+                connected ? 'dot-ok is-pulse' : streamError ? 'dot-danger' : 'dot-dim'
+              }`}
+              aria-hidden="true"
+            />
+            {connected ? 'Live' : streamError ? 'Failed' : 'Idle'}
+          </span>
 
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            className="btn-text"
-            onClick={() => setAutoScroll((v) => !v)}
+          <label
+            className="inline-flex cursor-pointer items-center gap-2 text-[12px] font-medium text-muted"
             title={autoScroll ? 'Pause auto-scroll' : 'Resume auto-scroll'}
           >
-            Follow <span className={autoScroll ? 'text-moss' : ''}>{autoScroll ? 'on' : 'off'}</span>
-          </button>
-          <button type="button" className="btn-text" onClick={clearView} title="Clear view">
+            <span>Follow</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScroll}
+              aria-label="Follow logs"
+              className="switch"
+              onClick={() => setAutoScroll((v) => !v)}
+            />
+          </label>
+
+          <button type="button" className="btn btn-ghost btn-sm" onClick={clearView} title="Clear view">
             Clear
           </button>
+
           <button
             type="button"
-            className="btn-danger"
+            className="btn btn-danger btn-sm"
             disabled={activeTab === 'process' ? !selectedApp : appNames.length === 0}
             onClick={() => void flush()}
             title="Flush PM2 log files"
           >
+            <Icon name="trash" size={14} />
             Flush
           </button>
         </div>
       </div>
 
-      <div
-        ref={containerRef}
-        onScroll={handleScroll}
-        className="mx-4 mb-3 min-h-0 flex-1 select-text overflow-auto rounded-sm bg-bg px-3 py-2 font-code text-[12px] leading-relaxed"
-      >
+      {/* Recessed OLED terminal display */}
+      <div ref={containerRef} onScroll={handleScroll} className="oled-log-viewport">
         {!canShowLines(hasConfig, activeTab, selectedApp) || visible.length === 0 ? (
-          <p className="font-serif text-[14px] text-muted">{emptyHint}</p>
+          <div className="oled-muted flex items-center gap-2.5">
+            <PixelIcon name="terminal" size={9} className={streamError ? 'oled-danger' : 'oled-dim'} />
+            <span className={streamError ? 'oled-danger' : 'oled-muted'}>{emptyHint}</span>
+          </div>
         ) : (
           <>
             {visible.length > rendered.length && (
-              <p className="mb-1 text-dim">
-                … {visible.length - rendered.length} older lines hidden (showing last {RENDER_CAP})
+              <p className="oled-dim mb-1.5">
+                ... {visible.length - rendered.length} older lines hidden (showing last {RENDER_CAP})
               </p>
             )}
             {rendered.map((line) => (
@@ -328,14 +335,14 @@ interface LogRowProps {
 
 const LogRow = memo(function LogRow({ line, showApp, showOut }: LogRowProps) {
   return (
-    <div className={line.type === 'system' ? 'text-muted' : 'text-text'}>
-      <span className="mr-2 text-muted">{timeFormat.format(line.timestamp)}</span>
+    <div className={line.type === 'system' ? 'oled-glacier' : 'oled-ink'}>
+      <span className="oled-dim mr-2.5 select-none">{timeFormat.format(line.timestamp)}</span>
       {showApp && line.type !== 'system' && (
-        <span className="mr-1.5 text-muted">{line.appName}</span>
+        <span className="oled-muted mr-2">{line.appName}</span>
       )}
-      {line.type === 'err' && <span className="mr-1.5 text-ochre">err</span>}
-      {line.type === 'out' && showOut && <span className="mr-1.5 text-muted">out</span>}
-      {line.text}
+      {line.type === 'err' && <span className="oled-danger mr-2">err</span>}
+      {line.type === 'out' && showOut && <span className="oled-ok mr-2">out</span>}
+      <span className="break-words">{line.text}</span>
     </div>
   )
 })

@@ -1,8 +1,10 @@
-import { memo, useMemo } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import type { EcosystemApp, ProcessMetrics, ProcessStatus } from '../../../shared/types'
 import { formatCpu, formatMemory, formatUptime } from '../../lib/format'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { Icon } from '../Icon'
 import { StatusDot } from '../StatusDot'
+import { Vivi } from '../Vivi'
 
 interface ProcessTableProps {
   apps: EcosystemApp[]
@@ -22,7 +24,7 @@ interface ProcessTableProps {
   onReloadConfig?: () => void
   reloading?: boolean
   emptyHint?: string
-  /** Demote the empty-state action when another primary action owns the screen */
+  /** Demote the coral CTA when EnvBanner owns the single primary CTA on screen */
   quietOpen?: boolean
   error?: string | null
 }
@@ -54,40 +56,53 @@ function mergeRows(apps: EcosystemApp[], processes: ProcessMetrics[]): Row[] {
   })
 }
 
-/** One human sentence above the dense data: what matters right now */
-function summarize(rows: Row[]): string {
-  if (rows.length === 0) return 'No apps in this config.'
+function summarize(rows: Row[]): { text: string; tone: 'ok' | 'danger' | 'ochre' | 'dim' } {
+  if (rows.length === 0) return { text: 'No apps defined in this config', tone: 'dim' }
 
   const online = rows.filter((r) => r.status === 'online').length
   const errored = rows.filter((r) => r.status === 'errored')
   const total = rows.length
   const memory = rows.reduce((sum, r) => sum + (r.status === 'online' ? r.memoryMb : 0), 0)
 
-  const head =
-    errored.length > 0
-      ? `${errored.length === 1 ? errored[0].name : `${errored.length} processes`} ${
-          errored.length === 1 ? 'has' : 'have'
-        } errored. ${online} of ${total} still running.`
-      : online === total
-        ? total === 1
-          ? 'The process is running.'
-          : `All ${total} processes are running.`
-        : online === 0
-          ? 'Nothing is running yet.'
-          : `${online} of ${total} processes are running.`
+  if (errored.length > 0) {
+    const who = errored.length === 1 ? errored[0].name : `${errored.length} processes`
+    const verb = errored.length === 1 ? 'has' : 'have'
+    return {
+      text: `${who} ${verb} errored, ${online} of ${total} running${online > 0 ? `, ${formatMemory(memory)} in use` : ''}`,
+      tone: 'danger'
+    }
+  }
+  if (online === total) {
+    return {
+      text: `${total === 1 ? '1 process online' : `All ${total} processes online`}, ${formatMemory(memory)} in use`,
+      tone: 'ok'
+    }
+  }
+  if (online === 0) {
+    return { text: `${total} ${total === 1 ? 'process' : 'processes'} stopped`, tone: 'dim' }
+  }
+  return {
+    text: `${online} of ${total} processes online, ${formatMemory(memory)} in use`,
+    tone: 'ochre'
+  }
+}
 
-  return online > 0 ? `${head} ${formatMemory(memory)} in use.` : head
+interface MenuState {
+  name: string
+  x: number
+  y: number
 }
 
 interface ProcessRowProps {
   row: Row
   selected: boolean
   busy: boolean
+  menuOpen: boolean
   onSelectApp: (name: string) => void
   onStart: (name: string) => void
   onStop: (name: string) => void
   onRestart: (name: string) => void
-  onDelete: (name: string) => void
+  onOpenMenu: (name: string, anchor: DOMRect) => void
 }
 
 function rowPropsEqual(prev: ProcessRowProps, next: ProcessRowProps): boolean {
@@ -96,11 +111,12 @@ function rowPropsEqual(prev: ProcessRowProps, next: ProcessRowProps): boolean {
   return (
     prev.selected === next.selected &&
     prev.busy === next.busy &&
+    prev.menuOpen === next.menuOpen &&
     prev.onSelectApp === next.onSelectApp &&
     prev.onStart === next.onStart &&
     prev.onStop === next.onStop &&
     prev.onRestart === next.onRestart &&
-    prev.onDelete === next.onDelete &&
+    prev.onOpenMenu === next.onOpenMenu &&
     a.name === b.name &&
     a.script === b.script &&
     a.status === b.status &&
@@ -115,25 +131,36 @@ const ProcessRow = memo(function ProcessRow({
   row,
   selected,
   busy,
+  menuOpen,
   onSelectApp,
   onStart,
   onStop,
   onRestart,
-  onDelete
+  onOpenMenu
 }: ProcessRowProps) {
   const idle = row.status === 'stopped' || row.status === 'unknown'
+  const statusTextClass =
+    row.status === 'errored'
+      ? 'text-danger'
+      : row.status === 'online'
+        ? 'text-text'
+        : 'text-muted'
+
   return (
-    <tr className={selected ? 'sel-bar cursor-pointer' : 'cursor-pointer'} onClick={() => onSelectApp(row.name)}>
+    <tr
+      className={selected ? 'is-selected cursor-pointer' : 'cursor-pointer'}
+      onClick={() => onSelectApp(row.name)}
+    >
       <td>
         <div className="flex items-center gap-2.5">
           <StatusDot status={row.status} />
-          <span className={row.status === 'errored' ? 'text-ochre' : 'text-muted'}>{row.status}</span>
+          <span className={`text-[13px] ${statusTextClass}`}>{row.status}</span>
         </div>
       </td>
       <td>
         <button
           type="button"
-          className={`font-semibold hover:text-moss ${idle ? 'text-muted' : ''}`}
+          className={`proc-name-btn ${idle ? 'is-idle' : ''}`}
           onClick={(event) => {
             event.stopPropagation()
             onSelectApp(row.name)
@@ -143,18 +170,23 @@ const ProcessRow = memo(function ProcessRow({
           {row.name}
         </button>
       </td>
-      <td className="max-w-[136px] truncate font-code text-[12px] text-muted lg:max-w-[200px]" title={row.script}>
+      <td
+        className="mono max-w-[160px] truncate text-[12px] text-muted lg:max-w-[260px]"
+        title={row.script}
+      >
         {row.script ?? '—'}
       </td>
-      <td className="r">{formatCpu(row.cpu)}</td>
-      <td className="r">{formatMemory(row.memoryMb)}</td>
-      <td className="r">{formatUptime(row.uptimeMs)}</td>
-      <td className={`r ${row.restarts > 0 ? '' : 'text-muted'}`}>{row.restarts}</td>
+      <td className="r text-[13px] text-text">{formatCpu(row.cpu)}</td>
+      <td className="r text-[13px] text-text">{formatMemory(row.memoryMb)}</td>
+      <td className="r text-[13px] text-muted">{formatUptime(row.uptimeMs)}</td>
+      <td className={`r text-[13px] ${row.restarts > 0 ? 'text-ochre' : 'text-dim'}`}>
+        {row.restarts}
+      </td>
       <td>
         <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            className="btn-text"
+            className="btn btn-ghost btn-sm"
             disabled={busy || row.status === 'online'}
             onClick={() => onStart(row.name)}
           >
@@ -162,7 +194,7 @@ const ProcessRow = memo(function ProcessRow({
           </button>
           <button
             type="button"
-            className="btn-text"
+            className="btn btn-ghost btn-sm"
             disabled={busy || row.status === 'stopped'}
             onClick={() => onStop(row.name)}
           >
@@ -170,7 +202,7 @@ const ProcessRow = memo(function ProcessRow({
           </button>
           <button
             type="button"
-            className="btn-text"
+            className="btn btn-ghost btn-sm"
             disabled={busy}
             onClick={() => onRestart(row.name)}
           >
@@ -178,15 +210,18 @@ const ProcessRow = memo(function ProcessRow({
           </button>
           <button
             type="button"
-            className="btn-danger"
+            className={`icon-btn ${menuOpen ? 'text-glacier' : ''}`}
+            style={{ minInlineSize: 30, minBlockSize: 30 }}
             disabled={busy}
-            onClick={() => {
-              if (window.confirm(`Delete process "${row.name}" from PM2?`)) {
-                onDelete(row.name)
-              }
+            aria-label={`More actions for ${row.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect()
+              onOpenMenu(row.name, rect)
             }}
           >
-            Delete
+            <Icon name="more" size={16} />
           </button>
         </div>
       </td>
@@ -217,65 +252,107 @@ export function ProcessTable({
 }: ProcessTableProps) {
   const rows = useMemo(() => mergeRows(apps, processes), [apps, processes])
   const summary = useMemo(() => summarize(rows), [rows])
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+
+  // Close overflow row menu on outside click, resize, or Escape
+  useEffect(() => {
+    if (!menu) return
+    const close = (): void => setMenu(null)
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', close)
+    }
+  }, [menu])
+
+  const handleOpenMenu = (name: string, rect: DOMRect): void => {
+    setMenu((prev) => {
+      if (prev?.name === name) return null
+      const menuW = 176
+      const x = Math.max(12, Math.min(window.innerWidth - menuW - 12, rect.right - menuW))
+      const y = Math.min(window.innerHeight - 110, rect.bottom + 6)
+      return { name, x, y }
+    })
+  }
 
   if (!filePath) {
     return (
       <div
-        className="grid h-full overflow-auto p-4 text-center"
+        className="pm2-empty enter"
         onDragOver={(e) => {
           e.preventDefault()
           e.dataTransfer.dropEffect = 'copy'
         }}
       >
-        <div className="m-auto flex flex-col items-center gap-2">
-          <span className="flex h-10 w-10 items-center justify-center rounded-md bg-moss-wash text-moss">
-            <Icon name="folder" size={22} />
-          </span>
-          <h1 className="head text-[28px] leading-tight">Open a PM2 ecosystem config</h1>
-          <p className="max-w-sm font-serif text-[15px] leading-relaxed text-muted">
-            {emptyHint ?? 'Choose an ecosystem file or drag it here.'}
-          </p>
-          <button
-            type="button"
-            className={`btn mt-1 ${quietOpen ? 'btn-ghost' : ''}`}
-            onClick={onOpenConfig}
-          >
-            <Icon name="folder" />
-            Open config
-          </button>
-        </div>
+        <Vivi state="idle" size={92} transparent />
+        <h1 className="mt-3 text-[24px] font-semibold tracking-tight text-text">
+          Open a PM2 ecosystem config
+        </h1>
+        <p className="mt-2 max-w-md text-[14px] leading-relaxed text-muted">
+          {emptyHint ?? 'Choose an ecosystem.config.js file or drag it into the window'}
+        </p>
+        <button
+          type="button"
+          className={`btn mt-5 ${quietOpen ? 'btn-outline' : 'btn-primary'}`}
+          onClick={onOpenConfig}
+        >
+          <Icon name="folder" size={16} />
+          Open config
+        </button>
       </div>
     )
   }
 
   const names = apps.map((a) => a.name)
+  const dotClass = error
+    ? 'dot-danger'
+    : summary.tone === 'ok'
+      ? 'dot-ok is-pulse'
+      : summary.tone === 'danger'
+        ? 'dot-danger'
+        : summary.tone === 'ochre'
+          ? 'dot-ochre is-pulse'
+          : 'dot-dim'
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-4 px-4 py-3">
+    <div key={filePath} className="enter flex h-full min-h-0 flex-col bg-bg">
+      <div className="pane-header">
         <div className="min-w-0">
-          <h1 className="head text-[28px] leading-tight">Processes</h1>
+          <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-text">
+            Processes
+          </h1>
           <p
-            className={`mt-1 truncate font-serif text-[15px] ${error ? 'text-ochre' : 'text-muted'}`}
-            title={error ?? summary}
+            className={`tnum mt-1 flex items-center gap-2 truncate text-[13px] ${
+              error ? 'text-danger' : 'text-muted'
+            }`}
+            title={error ?? summary.text}
           >
-            {error ?? summary}
+            <span className={`status-dot shrink-0 ${dotClass}`} aria-hidden="true" />
+            <span className="truncate">{error ?? summary.text}</span>
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-outline btn-sm"
             disabled={busy || reloading || !filePath || !onReloadConfig}
             onClick={onReloadConfig}
             title="Reload config from disk"
           >
-            {reloading ? <span className="spin" /> : <Icon name="refresh" />}
+            {reloading ? <span className="spinner" /> : <Icon name="refresh" size={14} />}
             Reload
           </button>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-outline btn-sm"
             disabled={busy || names.length === 0}
             onClick={onRestartAll}
           >
@@ -283,21 +360,26 @@ export function ProcessTable({
           </button>
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="btn btn-outline btn-sm"
             disabled={busy || names.length === 0}
             onClick={onStopAll}
           >
             Stop all
           </button>
-          <button type="button" className="btn" disabled={busy || !filePath} onClick={onStartAll}>
-            <Icon name="play" />
+          <button
+            type="button"
+            className={`btn btn-sm ${quietOpen ? 'btn-outline' : 'btn-primary'}`}
+            disabled={busy || !filePath}
+            onClick={onStartAll}
+          >
+            <Icon name="play" size={14} />
             Start all
           </button>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-2">
-        <table className="tbl">
+      <div className="pm2-table-wrap">
+        <table className="pm2-table">
           <thead>
             <tr>
               <th>Status</th>
@@ -307,14 +389,19 @@ export function ProcessTable({
               <th className="r">RAM</th>
               <th className="r">Uptime</th>
               <th className="r">Restarts</th>
-              <th className="r"><span className="sr-only">Actions</span></th>
+              <th className="r">
+                <span className="visually-hidden">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr className="cursor-default">
-                <td colSpan={8} className="font-serif py-8 text-center text-[14px] text-muted">
-                  No apps in this config.
+              <tr>
+                <td colSpan={8} className="py-10 text-center">
+                  <div className="flex flex-col items-center gap-2">
+                    <Vivi state="sleep" size={64} transparent />
+                    <p className="text-[14px] text-muted">No apps defined in this config</p>
+                  </div>
                 </td>
               </tr>
             ) : (
@@ -324,17 +411,68 @@ export function ProcessTable({
                   row={row}
                   selected={selectedApp === row.name}
                   busy={busy}
+                  menuOpen={menu?.name === row.name}
                   onSelectApp={onSelectApp}
                   onStart={onStart}
                   onStop={onStop}
                   onRestart={onRestart}
-                  onDelete={onDelete}
+                  onOpenMenu={handleOpenMenu}
                 />
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      {/* Floating row overflow menu using oatis-base.css .pop & .item animations */}
+      {menu && (
+        <div
+          role="menu"
+          className="pop glass row-menu-pop"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="item"
+            onClick={() => {
+              onSelectApp(menu.name)
+              setMenu(null)
+            }}
+          >
+            <Icon name="terminal" size={14} />
+            View logs
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="item is-danger"
+            disabled={busy}
+            onClick={() => {
+              const target = menu.name
+              setMenu(null)
+              setConfirmDelete(target)
+            }}
+          >
+            <Icon name="trash" size={14} />
+            Delete process
+          </button>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmDelete !== null}
+        title={confirmDelete ? `Delete "${confirmDelete}"?` : 'Delete process?'}
+        description="This removes the process from PM2 permanently. You can start it again from the ecosystem config."
+        confirmLabel="Delete"
+        danger
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (confirmDelete) onDelete(confirmDelete)
+          setConfirmDelete(null)
+        }}
+      />
     </div>
   )
 }

@@ -34,7 +34,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    backgroundColor: '#0F100C',
+    backgroundColor: '#0B0B0C',
     title: 'PM2 Control Panel',
     autoHideMenuBar: true,
     ...(icon ? { icon } : {}),

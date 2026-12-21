@@ -2,38 +2,21 @@ import type { ProcessStatus } from '../../shared/types'
 
 interface StatusDotProps {
   status: ProcessStatus
+  className?: string
 }
 
-/** ochre = alive / needs a look, muted = at rest. Glyphs, not colors, tell the states apart. */
-export function StatusDot({ status }: StatusDotProps) {
-  if (status === 'errored') {
-    return (
-      <span className="font-code text-ochre" title="errored" aria-label="errored">
-        ×
-      </span>
-    )
-  }
+/** Semantic 7px indicator dot per oatis-style v4.0 (zero static vertical stripes). */
+export function StatusDot({ status, className = '' }: StatusDotProps) {
+  let colorClass = 'dot-dim'
+  if (status === 'online') colorClass = 'dot-ok is-pulse'
+  else if (status === 'errored') colorClass = 'dot-danger'
+  else if (status === 'launching' || status === 'stopping') colorClass = 'dot-ochre is-pulse'
 
-  if (status === 'online') {
-    return (
-      <span className="font-code text-ochre" title="online" aria-label="online">
-        ●
-      </span>
-    )
-  }
-
-  if (status === 'launching' || status === 'stopping') {
-    return (
-      <span className="font-code text-ochre" title={status} aria-label={status}>
-        ◐
-      </span>
-    )
-  }
-
-  // stopped / unknown — hollow circle
   return (
-    <span className="font-code text-muted" title={status} aria-label={status}>
-      ○
-    </span>
+    <span
+      className={`status-dot ${colorClass} ${className}`}
+      title={status}
+      aria-hidden="true"
+    />
   )
 }
